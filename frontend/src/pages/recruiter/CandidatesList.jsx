@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Search, Filter, ArrowUpDown, Eye, GitCompare,
+  Search, Filter, ArrowUpDown, Eye, GitCompare, ListChecks, Trash2, X,
 } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { recruiterApi } from '../../api'
 import ScoreRing from '../../components/ui/ScoreRing'
 import { scoreColor } from '../../utils/helpers'
@@ -15,12 +16,18 @@ export default function CandidatesList() {
   const [sortKey, setSortKey] = useState('overall_score')
   const [sortDir, setSortDir] = useState('desc')
   const [selected, setSelected] = useState([])
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
-  useEffect(() => {
+  const loadCandidates = () => {
     recruiterApi.candidates()
       .then(({ data }) => setData(data))
-      .catch(() => {})
+      .catch(err => toast.error(err.response?.data?.error || 'Failed to load candidates'))
       .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    loadCandidates()
   }, [])
 
   if (loading) return (
@@ -48,21 +55,108 @@ export default function CandidatesList() {
     setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
   }
 
+  const enterSelectionMode = () => {
+    setSelected([])
+    setSelectionMode(true)
+  }
+
+  const cancelSelection = () => {
+    setSelected([])
+    setSelectionMode(false)
+  }
+
+  const deleteCandidate = async (candidate) => {
+    const confirmed = window.confirm(
+      `Permanently delete ${candidate.candidate_name}? This removes this candidate's analysis and related results, but keeps the resume.`
+    )
+    if (!confirmed) return
+
+    setDeleting(true)
+    try {
+      await recruiterApi.deleteCandidate(candidate.analysis_id)
+      setSelected(prev => prev.filter(id => id !== candidate.analysis_id))
+      toast.success('Candidate deleted')
+      loadCandidates()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to delete candidate')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const deleteSelected = async () => {
+    if (selected.length === 0) return
+    const confirmed = window.confirm(
+      `Permanently delete ${selected.length} selected candidate${selected.length === 1 ? '' : 's'}? Their analyses and related results will be removed, but resumes will be kept.`
+    )
+    if (!confirmed) return
+
+    setDeleting(true)
+    try {
+      const { data: result } = await recruiterApi.deleteCandidates(selected)
+      toast.success(`${result.deleted_count} candidate${result.deleted_count === 1 ? '' : 's'} deleted`)
+      cancelSelection()
+      loadCandidates()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to delete candidates')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const summary = data?.summary || {}
 
   return (
     <div className="space-y-5 max-w-6xl">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="page-title">Candidates</h1>
-        {selected.length >= 2 && (
-          <Link
-            to={`/recruiter/compare?ids=${selected.join(',')}`}
-            className="btn-primary text-sm"
-          >
-            <GitCompare size={15} /> Compare {selected.length} Selected
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {selected.length >= 2 && (
+            <Link
+              to={`/recruiter/compare?ids=${selected.join(',')}`}
+              className="btn-primary text-sm"
+            >
+              <GitCompare size={15} /> Compare {selected.length} Selected
+            </Link>
+          )}
+          {selectionMode ? (
+            <>
+              <span className="text-sm text-[var(--text-secondary)]">
+                {selected.length} selected
+              </span>
+              <button
+                onClick={() => setSelected(sorted.map(c => c.analysis_id))}
+                disabled={deleting || sorted.length === 0}
+                className="btn-secondary text-sm"
+              >
+                Select All
+              </button>
+              <button
+                onClick={deleteSelected}
+                disabled={deleting || selected.length === 0}
+                className="btn-primary text-sm bg-red-600 hover:bg-red-700"
+              >
+                <Trash2 size={15} /> {deleting ? 'Deleting…' : 'Delete Selected'}
+              </button>
+              <button
+                onClick={cancelSelection}
+                disabled={deleting}
+                className="btn-ghost text-sm"
+              >
+                <X size={15} /> Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={enterSelectionMode}
+              disabled={deleting}
+              className="btn-secondary text-sm"
+            >
+              <ListChecks size={15} /> Select
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary row */}
@@ -104,7 +198,7 @@ export default function CandidatesList() {
             <option value={85}>≥ 85% (Excellent)</option>
           </select>
         </div>
-        {selected.length > 0 && (
+        {selected.length > 0 && !selectionMode && (
           <button
             onClick={() => setSelected([])}
             className="btn-ghost text-xs text-red-500 dark:text-red-400"
@@ -218,6 +312,16 @@ export default function CandidatesList() {
                     >
                       <Eye size={13} /> View
                     </Link>
+                    <button
+                      type="button"
+                      onClick={() => deleteCandidate(c)}
+                      disabled={deleting}
+                      aria-label={`Delete ${c.candidate_name}`}
+                      title="Delete candidate"
+                      className="btn-ghost text-red-500 dark:text-red-400 p-2 disabled:opacity-50"
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </td>
                 </tr>
               ))}

@@ -44,6 +44,10 @@ export const recruiterApi = {
   candidates: (params) => client.get('/recruiter/candidates', { params }),
   compare: (ids) => client.get('/recruiter/compare', { params: { analysis_ids: ids.join(',') } }),
   updateStatus: (id, label) => client.put(`/recruiter/candidates/${id}/status`, { label }),
+  deleteCandidate: (id) => client.delete(`/recruiter/candidates/${id}`),
+  deleteCandidates: (analysisIds) => client.delete('/recruiter/candidates', {
+    data: { analysis_ids: analysisIds },
+  }),
 }
 
 // ── Graph ─────────────────────────────────────────────────────────────────────

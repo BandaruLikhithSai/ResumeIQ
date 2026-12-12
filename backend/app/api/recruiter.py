@@ -182,3 +182,41 @@ def update_candidate_status(analysis_id):
     analysis.match_label = new_label
     db.session.commit()
     return jsonify({"message": "Status updated", "label": new_label})
+
+
+@recruiter_bp.delete("/candidates/<int:analysis_id>")
+@jwt_required()
+def delete_candidate(analysis_id):
+    user_id = int(get_jwt_identity())
+    analysis = Analysis.query.filter_by(id=analysis_id, user_id=user_id).first_or_404()
+
+    db.session.delete(analysis)
+    db.session.commit()
+    return jsonify({"message": "Candidate deleted"})
+
+
+@recruiter_bp.delete("/candidates")
+@jwt_required()
+def delete_candidates():
+    user_id = int(get_jwt_identity())
+    data = request.get_json(silent=True)
+    analysis_ids = data.get("analysis_ids") if isinstance(data, dict) else None
+    if (
+        not isinstance(analysis_ids, list)
+        or not analysis_ids
+        or any(type(analysis_id) is not int or analysis_id <= 0 for analysis_id in analysis_ids)
+    ):
+        return jsonify({"error": "analysis_ids must be a non-empty list of positive integers"}), 400
+
+    unique_ids = set(analysis_ids)
+    analyses = Analysis.query.filter(
+        Analysis.user_id == user_id,
+        Analysis.id.in_(unique_ids),
+    ).all()
+    if len(analyses) != len(unique_ids):
+        return jsonify({"error": "One or more candidates could not be found"}), 404
+
+    for analysis in analyses:
+        db.session.delete(analysis)
+    db.session.commit()
+    return jsonify({"message": "Candidates deleted", "deleted_count": len(analyses)})
