@@ -29,7 +29,8 @@ def list_candidates():
     status_filter = request.args.get("status")
     search = request.args.get("search", "").lower()
 
-    query = Analysis.query.filter_by(status="done")
+    user_id = int(get_jwt_identity())
+    query = Analysis.query.filter_by(status="done", user_id=user_id)
     if job_id:
         query = query.filter_by(job_id=job_id)
     if min_score:

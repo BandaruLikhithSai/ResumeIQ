@@ -67,7 +67,7 @@ export default function CandidatesList() {
 
   const deleteCandidate = async (candidate) => {
     const confirmed = window.confirm(
-      `Permanently delete ${candidate.candidate_name}? This removes this candidate's analysis and related results, but keeps the resume.`
+      `Remove ${candidate.candidate_name} from Candidates Tested? This permanently deletes the analysis and its results. The resume stays in your resumes so you can test it again.`
     )
     if (!confirmed) return
 
@@ -87,7 +87,7 @@ export default function CandidatesList() {
   const deleteSelected = async () => {
     if (selected.length === 0) return
     const confirmed = window.confirm(
-      `Permanently delete ${selected.length} selected candidate${selected.length === 1 ? '' : 's'}? Their analyses and related results will be removed, but resumes will be kept.`
+      `Remove ${selected.length} selected candidate${selected.length === 1 ? '' : 's'} from Candidates Tested? This permanently deletes their analyses and results. The resumes stay in your resumes so you can test them again.`
     )
     if (!confirmed) return
 

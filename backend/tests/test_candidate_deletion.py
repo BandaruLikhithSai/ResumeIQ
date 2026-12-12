@@ -60,18 +60,21 @@ class CandidateDeletionTestCase(unittest.TestCase):
             job_id=job.id,
             user_id=owner.id,
             status="done",
+            overall_score=65,
         )
         self.sibling = Analysis(
             resume_id=resume.id,
             job_id=job.id,
             user_id=owner.id,
             status="done",
+            overall_score=75,
         )
         self.other = Analysis(
             resume_id=other_resume.id,
             job_id=other_job.id,
             user_id=other_user.id,
             status="done",
+            overall_score=55,
         )
         db.session.add_all([self.first, self.sibling, self.other])
         db.session.flush()
@@ -125,6 +128,16 @@ class CandidateDeletionTestCase(unittest.TestCase):
         self.assertIsNone(db.session.get(Analysis, self.first_id))
         self.assertIsNone(db.session.get(Analysis, self.sibling_id))
         self.assertIsNotNone(db.session.get(Analysis, self.other_id))
+
+    def test_candidate_list_only_returns_analyses_owned_by_current_user(self):
+        response = self.client.get(
+            "/api/recruiter/candidates",
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        candidate_ids = {row["analysis_id"] for row in response.get_json()["candidates"]}
+        self.assertEqual(candidate_ids, {self.first_id, self.sibling_id})
 
     def test_bulk_delete_is_atomic_for_missing_or_unowned_ids(self):
         for invalid_id in (999999, self.other_id):
