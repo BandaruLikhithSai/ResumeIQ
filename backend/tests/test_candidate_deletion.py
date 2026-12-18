@@ -8,6 +8,7 @@ from app.models import (
     Analysis,
     Job,
     Resume,
+    Screening,
     SimulationResult,
     SkillGap,
     SkillMatch,
@@ -54,11 +55,30 @@ class CandidateDeletionTestCase(unittest.TestCase):
         other_job = Job(user_id=other_user.id, title="Other", raw_text="Other requirements")
         db.session.add_all([resume, other_resume, job, other_job])
         db.session.flush()
+        self.screening = Screening(
+            user_id=owner.id,
+            name="Engineering run",
+            job_title=job.title,
+            job_text=job.raw_text,
+            candidate_count=2,
+            average_score=70,
+        )
+        self.other_screening = Screening(
+            user_id=other_user.id,
+            name="Other run",
+            job_title=other_job.title,
+            job_text=other_job.raw_text,
+            candidate_count=1,
+            average_score=55,
+        )
+        db.session.add_all([self.screening, self.other_screening])
+        db.session.flush()
 
         self.first = Analysis(
             resume_id=resume.id,
             job_id=job.id,
             user_id=owner.id,
+            screening_id=self.screening.id,
             status="done",
             overall_score=65,
         )
@@ -66,6 +86,7 @@ class CandidateDeletionTestCase(unittest.TestCase):
             resume_id=resume.id,
             job_id=job.id,
             user_id=owner.id,
+            screening_id=self.screening.id,
             status="done",
             overall_score=75,
         )
@@ -73,6 +94,7 @@ class CandidateDeletionTestCase(unittest.TestCase):
             resume_id=other_resume.id,
             job_id=other_job.id,
             user_id=other_user.id,
+            screening_id=self.other_screening.id,
             status="done",
             overall_score=55,
         )
@@ -80,6 +102,7 @@ class CandidateDeletionTestCase(unittest.TestCase):
         db.session.flush()
         self.resume_id = resume.id
         self.job_id = job.id
+        self.screening_id = self.screening.id
         self.first_id = self.first.id
         self.sibling_id = self.sibling.id
         self.other_id = self.other.id
@@ -102,7 +125,7 @@ class CandidateDeletionTestCase(unittest.TestCase):
 
     def test_single_delete_removes_analysis_and_dependents_only(self):
         response = self.client.delete(
-            f"/api/recruiter/candidates/{self.first_id}",
+            f"/api/recruiter/candidates/{self.first_id}?screening_id={self.screening_id}",
             headers=self.headers,
         )
 
@@ -112,6 +135,9 @@ class CandidateDeletionTestCase(unittest.TestCase):
         self.assertIsNotNone(db.session.get(Analysis, self.other_id))
         self.assertIsNotNone(db.session.get(Resume, self.resume_id))
         self.assertIsNotNone(db.session.get(Job, self.job_id))
+        screening = db.session.get(Screening, self.screening_id)
+        self.assertEqual(screening.candidate_count, 1)
+        self.assertEqual(screening.average_score, 75)
         self.assertEqual(SkillMatch.query.filter_by(analysis_id=self.first_id).count(), 0)
         self.assertEqual(SkillGap.query.filter_by(analysis_id=self.first_id).count(), 0)
         self.assertEqual(SimulationResult.query.filter_by(analysis_id=self.first_id).count(), 0)
@@ -119,7 +145,10 @@ class CandidateDeletionTestCase(unittest.TestCase):
     def test_bulk_delete_commits_all_owned_analyses(self):
         response = self.client.delete(
             "/api/recruiter/candidates",
-            json={"analysis_ids": [self.first_id, self.sibling_id]},
+            json={
+                "analysis_ids": [self.first_id, self.sibling_id],
+                "screening_id": self.screening_id,
+            },
             headers=self.headers,
         )
 
@@ -128,10 +157,13 @@ class CandidateDeletionTestCase(unittest.TestCase):
         self.assertIsNone(db.session.get(Analysis, self.first_id))
         self.assertIsNone(db.session.get(Analysis, self.sibling_id))
         self.assertIsNotNone(db.session.get(Analysis, self.other_id))
+        screening = db.session.get(Screening, self.screening_id)
+        self.assertEqual(screening.candidate_count, 0)
+        self.assertEqual(screening.average_score, 0)
 
     def test_candidate_list_only_returns_analyses_owned_by_current_user(self):
         response = self.client.get(
-            "/api/recruiter/candidates",
+            f"/api/recruiter/candidates?screening_id={self.screening_id}",
             headers=self.headers,
         )
 
@@ -144,7 +176,10 @@ class CandidateDeletionTestCase(unittest.TestCase):
             with self.subTest(invalid_id=invalid_id):
                 response = self.client.delete(
                     "/api/recruiter/candidates",
-                    json={"analysis_ids": [self.first_id, invalid_id]},
+                    json={
+                        "analysis_ids": [self.first_id, invalid_id],
+                        "screening_id": self.screening_id,
+                    },
                     headers=self.headers,
                 )
 

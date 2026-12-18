@@ -16,7 +16,8 @@ import os
 sys.path.insert(0, os.path.dirname(__file__))
 
 from app import create_app, db
-from app.models import User, Resume, ExtractedSkill, Job, JobSkill, Analysis, SkillMatch, SkillGap
+from app.models import User, Resume, ExtractedSkill, Job, JobSkill, Analysis, SkillMatch, SkillGap, Screening
+from app.schema import upgrade_screening_schema
 from app.matching.engine import MatchingEngine
 from app.explainability.explainer import generate_explanation
 from app.explainability.skill_gap import generate_skill_gaps
@@ -305,10 +306,12 @@ def seed(app=None):
         _app = create_app()
         with _app.app_context():
             db.create_all()
+            upgrade_screening_schema()
             _do_seed()
     else:
         # Called from inside an existing app context (e.g. wsgi.py)
         db.create_all()
+        upgrade_screening_schema()
         _do_seed()
 
 
@@ -368,6 +371,15 @@ def _do_seed():
             db.session.add(js)
         jobs.append(job)
 
+    db.session.flush()
+
+    screening = Screening(
+        user_id=demo_recruiter.id,
+        name="Demo screening",
+        job_title=jobs[0].title,
+        job_text=jobs[0].raw_text,
+    )
+    db.session.add(screening)
     db.session.flush()
 
     # ── Demo Resumes + Analyses ───────────────────────────────────────────
@@ -455,6 +467,7 @@ def _do_seed():
             resume_id=resume.id,
             job_id=job.id,
             user_id=demo_recruiter.id,
+            screening_id=screening.id,
             status="done",
             overall_score=result["overall_score"],
             match_label=result["match_label"],
@@ -507,8 +520,15 @@ def _do_seed():
             )
             db.session.add(skill_gap)
 
+    completed = Analysis.query.filter_by(screening_id=screening.id, status="done").all()
+    screening.candidate_count = len(completed)
+    screening.average_score = round(
+        sum(analysis.overall_score or 0 for analysis in completed) /
+        max(len(completed), 1),
+        1,
+    )
     db.session.commit()
-    print("✓ Demo data seeded successfully.")
+    print("Demo data seeded successfully.")
     print(f"  Demo candidate: demo_candidate@resumeiq.demo / demo1234")
     print(f"  Demo recruiter: demo_recruiter@resumeiq.demo / demo1234")
     print(f"  {len(DEMO_RESUMES)} resumes, {len(DEMO_JOBS)} jobs seeded.")

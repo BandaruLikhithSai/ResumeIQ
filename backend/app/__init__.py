@@ -38,6 +38,7 @@ def create_app(config=None):
     # ── Register models (so Flask-Migrate sees them) ──────────────────────
     from .models import User, Resume, ExtractedSkill, Job, JobSkill  # noqa: F401
     from .models import Analysis, SkillMatch, SkillGap, SimulationResult  # noqa: F401
+    from .models import Screening  # noqa: F401
 
     # ── Register blueprints ───────────────────────────────────────────────
     from .api.auth import auth_bp

@@ -1,9 +1,14 @@
 """
 Recruiter API.
-POST /api/recruiter/candidates           — bulk upload resumes for a job
-GET  /api/recruiter/candidates           — list all candidates for a job
-GET  /api/recruiter/compare              — compare two analyses
-PUT  /api/recruiter/candidates/:id/status — update candidate status
+POST /api/recruiter/screenings
+GET  /api/recruiter/screenings
+GET  /api/recruiter/screenings/:id
+DELETE /api/recruiter/screenings/:id
+GET  /api/recruiter/candidates
+GET  /api/recruiter/compare
+PUT  /api/recruiter/candidates/:id/status
+DELETE /api/recruiter/candidates/:id
+DELETE /api/recruiter/candidates
 """
 import json
 import logging
@@ -11,36 +16,40 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from .. import db
-from ..models import Analysis, Resume, Job, User
+from ..models import Analysis, Resume, Job, Screening, User
 
 logger = logging.getLogger(__name__)
 recruiter_bp = Blueprint("recruiter", __name__)
 
 
-@recruiter_bp.get("/candidates")
-@jwt_required()
-def list_candidates():
-    """
-    Return all analyses for a given job_id, ranked by overall_score.
-    Optionally filter by min_score, status.
-    """
-    job_id = request.args.get("job_id", type=int)
-    min_score = request.args.get("min_score", type=float, default=0)
-    status_filter = request.args.get("status")
-    search = request.args.get("search", "").lower()
-
+def _recruiter_id():
     user_id = int(get_jwt_identity())
-    query = Analysis.query.filter_by(status="done", user_id=user_id)
-    if job_id:
-        query = query.filter_by(job_id=job_id)
-    if min_score:
-        query = query.filter(Analysis.overall_score >= min_score)
+    user = db.session.get(User, user_id)
+    if not user or user.role != "recruiter":
+        return None
+    return user_id
 
-    analyses = query.order_by(Analysis.overall_score.desc()).all()
 
+def _refresh_screening_metrics(screening_id):
+    screening = db.session.get(Screening, screening_id)
+    if screening is None:
+        return
+    completed = Analysis.query.filter_by(
+        screening_id=screening_id,
+        status="done",
+    ).all()
+    screening.candidate_count = len(completed)
+    screening.average_score = round(
+        sum(analysis.overall_score or 0 for analysis in completed) /
+        max(len(completed), 1),
+        1,
+    )
+
+
+def _candidate_rows(analyses, search=""):
     rows = []
-    for idx, analysis in enumerate(analyses, 1):
-        resume = Resume.query.get(analysis.resume_id)
+    for analysis in analyses:
+        resume = db.session.get(Resume, analysis.resume_id)
         if not resume:
             continue
 
@@ -54,12 +63,13 @@ def list_candidates():
         )
 
         rows.append({
-            "rank": idx,
+            "rank": len(rows) + 1,
             "analysis_id": analysis.id,
             "resume_id": resume.id,
+            "job_title": analysis.job.title if analysis.job else "Unknown",
             "candidate_name": candidate_name,
             "email": resume.email,
-            "overall_score": analysis.overall_score,
+            "overall_score": analysis.overall_score or 0,
             "match_label": analysis.match_label,
             "match_color": analysis.match_color,
             "skill_coverage": skill_coverage,
@@ -72,32 +82,162 @@ def list_candidates():
             "skills_count": resume.skills.count(),
             "created_at": analysis.created_at.isoformat(),
         })
+    return rows
 
-    # Dashboard summary
+
+def _candidate_summary(rows):
     total = len(rows)
-    shortlisted = sum(1 for r in rows if r["overall_score"] >= 70)
-    needs_review = sum(1 for r in rows if 40 <= r["overall_score"] < 70)
-    avg_score = round(sum(r["overall_score"] for r in rows) / max(total, 1), 1)
+    shortlisted = sum(1 for row in rows if row["overall_score"] >= 70)
+    needs_review = sum(1 for row in rows if 40 <= row["overall_score"] < 70)
+    return {
+        "total": total,
+        "shortlisted": shortlisted,
+        "needs_review": needs_review,
+        "not_suitable": total - shortlisted - needs_review,
+        "average_score": round(
+            sum(row["overall_score"] for row in rows) / max(total, 1),
+            1,
+        ),
+    }
+
+
+@recruiter_bp.post("/screenings")
+@jwt_required()
+def create_screening():
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+
+    data = request.get_json(silent=True) or {}
+    job_id = data.get("job_id")
+    if type(job_id) is not int or job_id <= 0:
+        return jsonify({"error": "job_id is required"}), 400
+
+    job = Job.query.filter_by(id=job_id, user_id=user_id).first_or_404()
+    run_name = data.get("run_name")
+    if run_name is not None and not isinstance(run_name, str):
+        return jsonify({"error": "run_name must be a string"}), 400
+
+    screening = Screening(
+        user_id=user_id,
+        name=(run_name or "").strip() or job.title,
+        job_title=job.title,
+        job_text=job.raw_text,
+    )
+    db.session.add(screening)
+    db.session.commit()
+    return jsonify({"screening": screening.to_dict()}), 201
+
+
+@recruiter_bp.get("/screenings")
+@jwt_required()
+def list_screenings():
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+
+    screenings = (
+        Screening.query
+        .filter_by(user_id=user_id)
+        .order_by(Screening.created_at.desc(), Screening.id.desc())
+        .all()
+    )
+    return jsonify([{
+        "id": screening.id,
+        "name": screening.name,
+        "job_title": screening.job_title,
+        "count": screening.candidate_count,
+        "average": screening.average_score,
+        "created_at": screening.created_at.isoformat(),
+    } for screening in screenings])
+
+
+@recruiter_bp.get("/screenings/<int:screening_id>")
+@jwt_required()
+def get_screening(screening_id):
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+    screening = Screening.query.filter_by(
+        id=screening_id,
+        user_id=user_id,
+    ).first_or_404()
+    analyses = (
+        Analysis.query
+        .filter_by(user_id=user_id, screening_id=screening.id, status="done")
+        .order_by(Analysis.overall_score.desc())
+        .all()
+    )
+    rows = _candidate_rows(analyses)
+    return jsonify({
+        "screening": screening.to_dict(),
+        "candidates": rows,
+        "summary": _candidate_summary(rows),
+    })
+
+
+@recruiter_bp.delete("/screenings/<int:screening_id>")
+@jwt_required()
+def delete_screening(screening_id):
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+    screening = Screening.query.filter_by(
+        id=screening_id,
+        user_id=user_id,
+    ).first_or_404()
+    db.session.delete(screening)
+    db.session.commit()
+    return jsonify({"message": "Screening deleted"})
+
+
+@recruiter_bp.get("/candidates")
+@jwt_required()
+def list_candidates():
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+    screening_id = request.args.get("screening_id", type=int)
+    if not screening_id:
+        return jsonify({"error": "screening_id is required"}), 400
+    min_score = request.args.get("min_score", type=float, default=0)
+    search = request.args.get("search", "").lower()
+
+    screening = Screening.query.filter_by(
+        id=screening_id,
+        user_id=user_id,
+    ).first_or_404()
+    query = Analysis.query.filter_by(
+        status="done",
+        user_id=user_id,
+        screening_id=screening.id,
+    )
+    if min_score:
+        query = query.filter(Analysis.overall_score >= min_score)
+
+    analyses = query.order_by(Analysis.overall_score.desc()).all()
+    rows = _candidate_rows(analyses, search)
 
     return jsonify({
         "candidates": rows,
-        "summary": {
-            "total": total,
-            "shortlisted": shortlisted,
-            "needs_review": needs_review,
-            "not_suitable": total - shortlisted - needs_review,
-            "average_score": avg_score,
-        },
+        "summary": _candidate_summary(rows),
     })
 
 
 @recruiter_bp.get("/compare")
 @jwt_required()
 def compare_candidates():
-    """
-    Compare 2–4 analyses side by side.
-    ?analysis_ids=1,2,3
-    """
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+    screening_id = request.args.get("screening_id", type=int)
+    if not screening_id:
+        return jsonify({"error": "screening_id is required"}), 400
+    screening = Screening.query.filter_by(
+        id=screening_id,
+        user_id=user_id,
+    ).first_or_404()
+
     ids_param = request.args.get("analysis_ids", "")
     try:
         ids = [int(x.strip()) for x in ids_param.split(",") if x.strip()]
@@ -107,18 +247,23 @@ def compare_candidates():
     if len(ids) < 2:
         return jsonify({"error": "Provide at least 2 analysis IDs"}), 400
 
-    # Cap at 4 and fetch — skip any IDs that don't exist instead of 404-ing
-    analyses = []
-    for i in ids[:4]:
-        a = Analysis.query.get(i)
-        if a:
-            analyses.append(a)
+    analyses = Analysis.query.filter(
+        Analysis.id.in_(ids[:4]),
+        Analysis.user_id == user_id,
+        Analysis.status == "done",
+    ).all()
 
     if len(analyses) < 2:
         return jsonify({"error": "Could not find at least 2 valid analyses for the given IDs"}), 404
+    if (
+        any(analysis.screening_id != screening.id for analysis in analyses)
+        or len({analysis.job_id for analysis in analyses}) != 1
+    ):
+        return jsonify({
+            "error": "Candidates from different screenings/JDs are not comparable."
+        }), 400
 
     try:
-        # Build per-candidate skill_match lookup (kept separate — not sent to client)
         skill_match_maps = {}
         comparison = []
 
@@ -139,15 +284,14 @@ def compare_candidates():
                     "experience":      round(analysis.experience_score or 0, 1),
                 },
                 "counts": {
-                    "fully_matched":    analysis.fully_matched_count or 0,
-                    "partially_matched":analysis.partially_matched_count or 0,
-                    "transferable":     analysis.transferable_count or 0,
-                    "missing":          analysis.missing_count or 0,
+                    "fully_matched":     analysis.fully_matched_count or 0,
+                    "partially_matched": analysis.partially_matched_count or 0,
+                    "transferable":      analysis.transferable_count or 0,
+                    "missing":           analysis.missing_count or 0,
                 },
                 "strengths": json.loads(analysis.strengths_json) if analysis.strengths_json else [],
             })
 
-        # Build unified requirement matrix from the job of the first analysis
         job = Job.query.get(analyses[0].job_id)
         all_requirements = [s.normalized_skill for s in job.skills.all()] if job else []
 
@@ -155,14 +299,14 @@ def compare_candidates():
         for req in all_requirements:
             row = {"requirement": req}
             for analysis in analyses:
-                # Use string key so JSON serialization doesn't mix int/str keys
                 row[str(analysis.id)] = skill_match_maps[analysis.id].get(req, "missing")
             matrix.append(row)
 
         return jsonify({
             "candidates": comparison,
             "requirement_matrix": matrix,
-            "job_title": job.title if job else "Unknown",
+            "job_title": screening.job_title,
+            "screening_id": screening.id,
         })
 
     except Exception as exc:
@@ -173,13 +317,15 @@ def compare_candidates():
 @recruiter_bp.put("/candidates/<int:analysis_id>/status")
 @jwt_required()
 def update_candidate_status(analysis_id):
-    """Update match_label (shortlisted / rejected / etc.) for a candidate."""
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
     data = request.get_json()
-    new_label = data.get("label", "").strip()
+    new_label = (data or {}).get("label", "").strip()
     if not new_label:
         return jsonify({"error": "label is required"}), 400
 
-    analysis = Analysis.query.get_or_404(analysis_id)
+    analysis = Analysis.query.filter_by(id=analysis_id, user_id=user_id).first_or_404()
     analysis.match_label = new_label
     db.session.commit()
     return jsonify({"message": "Status updated", "label": new_label})
@@ -188,10 +334,21 @@ def update_candidate_status(analysis_id):
 @recruiter_bp.delete("/candidates/<int:analysis_id>")
 @jwt_required()
 def delete_candidate(analysis_id):
-    user_id = int(get_jwt_identity())
-    analysis = Analysis.query.filter_by(id=analysis_id, user_id=user_id).first_or_404()
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
+    screening_id = request.args.get("screening_id", type=int)
+    if not screening_id:
+        return jsonify({"error": "screening_id is required"}), 400
+    Screening.query.filter_by(id=screening_id, user_id=user_id).first_or_404()
+    analysis = Analysis.query.filter_by(
+        id=analysis_id,
+        user_id=user_id,
+        screening_id=screening_id,
+    ).first_or_404()
 
     db.session.delete(analysis)
+    _refresh_screening_metrics(screening_id)
     db.session.commit()
     return jsonify({"message": "Candidate deleted"})
 
@@ -199,7 +356,9 @@ def delete_candidate(analysis_id):
 @recruiter_bp.delete("/candidates")
 @jwt_required()
 def delete_candidates():
-    user_id = int(get_jwt_identity())
+    user_id = _recruiter_id()
+    if user_id is None:
+        return jsonify({"error": "Recruiter access required"}), 403
     data = request.get_json(silent=True)
     analysis_ids = data.get("analysis_ids") if isinstance(data, dict) else None
     if (
@@ -208,10 +367,15 @@ def delete_candidates():
         or any(type(analysis_id) is not int or analysis_id <= 0 for analysis_id in analysis_ids)
     ):
         return jsonify({"error": "analysis_ids must be a non-empty list of positive integers"}), 400
+    screening_id = data.get("screening_id")
+    if type(screening_id) is not int or screening_id <= 0:
+        return jsonify({"error": "screening_id is required"}), 400
+    Screening.query.filter_by(id=screening_id, user_id=user_id).first_or_404()
 
     unique_ids = set(analysis_ids)
     analyses = Analysis.query.filter(
         Analysis.user_id == user_id,
+        Analysis.screening_id == screening_id,
         Analysis.id.in_(unique_ids),
     ).all()
     if len(analyses) != len(unique_ids):
@@ -219,5 +383,6 @@ def delete_candidates():
 
     for analysis in analyses:
         db.session.delete(analysis)
+    _refresh_screening_metrics(screening_id)
     db.session.commit()
     return jsonify({"message": "Candidates deleted", "deleted_count": len(analyses)})

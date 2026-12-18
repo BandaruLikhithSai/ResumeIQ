@@ -12,7 +12,9 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from .. import db
-from ..models import Resume, Job, Analysis, SkillMatch, SkillGap, SimulationResult
+from ..models import (
+    Resume, Job, Analysis, SkillMatch, SkillGap, SimulationResult, Screening, User,
+)
 from ..matching.engine import MatchingEngine
 from ..explainability.explainer import generate_explanation
 from ..explainability.skill_gap import generate_skill_gaps
@@ -34,12 +36,30 @@ def run_analysis():
     resume_id = data.get("resume_id")
     job_id = data.get("job_id")
     weights = data.get("weights")  # optional override
+    screening_id = data.get("screening_id")
 
     if not resume_id or not job_id:
         return jsonify({"error": "resume_id and job_id are required"}), 400
 
     resume = Resume.query.filter_by(id=resume_id).first_or_404()
     job = Job.query.filter_by(id=job_id).first_or_404()
+    user = db.session.get(User, user_id)
+    if user and user.role == "recruiter":
+        if type(screening_id) is not int or screening_id <= 0:
+            return jsonify({"error": "screening_id is required for recruiter analyses"}), 400
+        screening = Screening.query.filter_by(
+            id=screening_id,
+            user_id=user_id,
+        ).first_or_404()
+        if (
+            screening.job_title != job.title
+            or screening.job_text != job.raw_text
+            or job.user_id != user_id
+            or resume.user_id != user_id
+        ):
+            return jsonify({"error": "Resume and job must belong to this screening"}), 404
+    elif screening_id is not None:
+        return jsonify({"error": "Only recruiters can rank candidates in a screening"}), 403
 
     if resume.extraction_status != "done":
         return jsonify({"error": "Resume has not been successfully processed yet"}), 422
@@ -51,6 +71,7 @@ def run_analysis():
         resume_id=resume_id,
         job_id=job_id,
         user_id=user_id,
+        screening_id=screening_id,
         status="processing",
     )
     db.session.add(analysis)
@@ -139,6 +160,17 @@ def run_analysis():
             )
             db.session.add(skill_gap)
 
+        if screening_id:
+            completed = Analysis.query.filter_by(
+                screening_id=screening_id,
+                status="done",
+            ).all()
+            scores = [item.overall_score for item in completed if item.overall_score is not None]
+            screening.candidate_count = len(completed)
+            screening.average_score = round(
+                sum(scores) / max(len(scores), 1),
+                1,
+            )
         db.session.commit()
         return jsonify({"message": "Analysis complete", "analysis": analysis.to_dict()}), 201
 

@@ -6,7 +6,7 @@ import {
   CheckCircle, AlertCircle, Info
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { resumeApi, jobApi, analysisApi } from '../../api'
+import { resumeApi, jobApi, analysisApi, recruiterApi } from '../../api'
 
 export default function RecruiterUpload() {
   const navigate = useNavigate()
@@ -14,12 +14,14 @@ export default function RecruiterUpload() {
   const [step, setStep] = useState(0) // 0=job, 1=resumes, 2=processing
   const [jobText, setJobText] = useState('')
   const [jobTitle, setJobTitle] = useState('')
+  const [runName, setRunName] = useState('')
   const [jobData, setJobData] = useState(null)
   const [jobLoading, setJobLoading] = useState(false)
 
   const [files, setFiles] = useState([])
   const [results, setResults] = useState([])
   const [processing, setProcessing] = useState(false)
+  const [screeningId, setScreeningId] = useState(null)
 
   const onDrop = useCallback((accepted) => {
     setFiles(prev => [
@@ -55,6 +57,19 @@ export default function RecruiterUpload() {
   const processAll = async () => {
     if (files.length === 0) { toast.error('Add at least one resume'); return }
     setProcessing(true)
+    let screening
+    try {
+      const { data } = await recruiterApi.createScreening({
+        job_id: jobData.id,
+        run_name: runName.trim() || undefined,
+      })
+      screening = data.screening
+      setScreeningId(screening.id)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to create screening')
+      setProcessing(false)
+      return
+    }
     setStep(2)
     const resultRows = []
 
@@ -68,7 +83,11 @@ export default function RecruiterUpload() {
 
         setFiles(prev => prev.map((f, idx) => idx === i ? { ...f, status: 'analyzing', resumeId } : f))
 
-        const { data: aData } = await analysisApi.run({ resume_id: resumeId, job_id: jobData.id })
+        const { data: aData } = await analysisApi.run({
+          resume_id: resumeId,
+          job_id: jobData.id,
+          screening_id: screening.id,
+        })
         const analysis = aData.analysis
 
         resultRows.push({
@@ -172,6 +191,16 @@ export default function RecruiterUpload() {
             Job: <strong>{jobData?.title}</strong> · {jobData?.skills?.length || 0} requirements extracted
           </div>
 
+          <div>
+            <label className="label">Screening name (optional)</label>
+            <input
+              className="input"
+              placeholder={jobData?.title || 'Defaults to the job title'}
+              value={runName}
+              onChange={e => setRunName(e.target.value)}
+            />
+          </div>
+
           {/* Dropzone */}
           <div
             {...getRootProps()}
@@ -211,7 +240,7 @@ export default function RecruiterUpload() {
             <button onClick={() => setStep(0)} className="btn-secondary flex-1 justify-center">Back</button>
             <button
               onClick={processAll}
-              disabled={files.length === 0}
+              disabled={files.length === 0 || processing}
               className="btn-primary flex-1 justify-center py-2.5"
             >
               Process {files.length} Resume{files.length !== 1 ? 's' : ''} <ChevronRight size={16} />
@@ -249,31 +278,33 @@ export default function RecruiterUpload() {
             ))}
           </div>
 
-          {!processing && results.length > 0 && (
+          {!processing && screeningId && (
             <div>
-              <h3 className="font-semibold text-[var(--text-primary)] mb-3">Ranked Results</h3>
-              <div className="space-y-2">
-                {results.map((r, i) => (
-                  <div key={r.analysisId} className="flex items-center gap-3 p-3 bg-[var(--surface-secondary)] rounded-lg border border-[var(--border)]">
-                    <span className="w-6 text-sm font-bold text-[var(--text-muted)]">#{i + 1}</span>
-                    <span className="flex-1 font-medium text-[var(--text-primary)] text-sm">{r.name}</span>
-                    <span className="font-bold text-[var(--text-primary)]">{r.score}%</span>
-                    <span className="text-xs text-[var(--text-muted)]">{r.label}</span>
-                    <a
-                      href={`/analysis/${r.analysisId}`}
-                      className="btn-secondary text-xs py-1 px-2.5"
-                    >
-                      View
-                    </a>
-                  </div>
-                ))}
-              </div>
+              {results.length > 0 && <>
+                <h3 className="font-semibold text-[var(--text-primary)] mb-3">Ranked Results</h3>
+                <div className="space-y-2">
+                  {results.map((r, i) => (
+                    <div key={r.analysisId} className="flex items-center gap-3 p-3 bg-[var(--surface-secondary)] rounded-lg border border-[var(--border)]">
+                      <span className="w-6 text-sm font-bold text-[var(--text-muted)]">#{i + 1}</span>
+                      <span className="flex-1 font-medium text-[var(--text-primary)] text-sm">{r.name}</span>
+                      <span className="font-bold text-[var(--text-primary)]">{r.score}%</span>
+                      <span className="text-xs text-[var(--text-muted)]">{r.label}</span>
+                      <a
+                        href={`/analysis/${r.analysisId}`}
+                        className="btn-secondary text-xs py-1 px-2.5"
+                      >
+                        View
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </>}
               <div className="flex gap-3 mt-4">
                 <button
-                  onClick={() => navigate('/recruiter/candidates')}
+                  onClick={() => navigate(`/recruiter/candidates?screening_id=${screeningId}`)}
                   className="btn-primary flex-1 justify-center"
                 >
-                  View All Candidates
+                  View Screening
                 </button>
               </div>
             </div>

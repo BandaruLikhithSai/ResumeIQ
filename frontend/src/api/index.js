@@ -41,12 +41,20 @@ export const analysisApi = {
 
 // ── Recruiter ─────────────────────────────────────────────────────────────────
 export const recruiterApi = {
+  screenings: () => client.get('/recruiter/screenings'),
+  createScreening: (data) => client.post('/recruiter/screenings', data),
+  screening: (id) => client.get(`/recruiter/screenings/${id}`),
+  deleteScreening: (id) => client.delete(`/recruiter/screenings/${id}`),
   candidates: (params) => client.get('/recruiter/candidates', { params }),
-  compare: (ids) => client.get('/recruiter/compare', { params: { analysis_ids: ids.join(',') } }),
+  compare: (ids, screeningId) => client.get('/recruiter/compare', {
+    params: { analysis_ids: ids.join(','), screening_id: screeningId },
+  }),
   updateStatus: (id, label) => client.put(`/recruiter/candidates/${id}/status`, { label }),
-  deleteCandidate: (id) => client.delete(`/recruiter/candidates/${id}`),
-  deleteCandidates: (analysisIds) => client.delete('/recruiter/candidates', {
-    data: { analysis_ids: analysisIds },
+  deleteCandidate: (id, screeningId) => client.delete(`/recruiter/candidates/${id}`, {
+    params: { screening_id: screeningId },
+  }),
+  deleteCandidates: (analysisIds, screeningId) => client.delete('/recruiter/candidates', {
+    data: { analysis_ids: analysisIds, screening_id: Number(screeningId) },
   }),
 }
 

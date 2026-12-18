@@ -15,23 +15,48 @@ const STATUS_SYMBOL = {
 export default function ComparisonPage() {
   const [params] = useSearchParams()
   const idsParam = params.get('ids') || ''
+  const requestedScreeningId = params.get('screening_id') || ''
 
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [inputIds, setInputIds] = useState(idsParam)
   const [error, setError] = useState(null)
+  const [screenings, setScreenings] = useState([])
+  const [screeningId, setScreeningId] = useState(requestedScreeningId)
 
-  const load = (ids) => {
+  const load = (ids, selectedScreeningId = screeningId) => {
     const parsed = ids.split(',').map(s => parseInt(s.trim())).filter(Boolean)
     if (parsed.length < 2) { setError('Enter at least 2 analysis IDs'); return }
+    if (!selectedScreeningId) {
+      setError('Create or open a screening before comparing candidates')
+      return
+    }
     setLoading(true); setError(null)
-    recruiterApi.compare(parsed)
+    recruiterApi.compare(parsed, selectedScreeningId)
       .then(({ data }) => setData(data))
-      .catch(err => setError(err.response?.data?.error || 'Failed to compare'))
+      .catch(err => {
+        setData(null)
+        setError(err.response?.data?.error || 'Failed to compare')
+      })
       .finally(() => setLoading(false))
   }
 
-  useEffect(() => { if (idsParam) load(idsParam) }, [])
+  useEffect(() => {
+    recruiterApi.screenings()
+      .then(({ data: saved }) => {
+        setScreenings(saved)
+        const selected = requestedScreeningId || (saved[0] ? String(saved[0].id) : '')
+        setScreeningId(selected)
+        if (idsParam) load(idsParam, selected)
+      })
+      .catch(err => setError(err.response?.data?.error || 'Failed to load screenings'))
+  }, [])
+
+  const changeScreening = (id) => {
+    setScreeningId(id)
+    setData(null)
+    setError(null)
+  }
 
   return (
     <div className="space-y-6 max-w-6xl">
@@ -45,8 +70,24 @@ export default function ComparisonPage() {
       {!data && (
         <div className="card p-6 space-y-4">
           <p className="text-sm text-[var(--text-secondary)]">
-            Enter comma-separated analysis IDs to compare (2–4 candidates):
+            Compare 2–4 candidates from the same screening. Scores from different job descriptions are not comparable.
           </p>
+          {screenings.length > 0 && (
+            <label className="block space-y-1">
+              <span className="label">Screening</span>
+              <select
+                className="input"
+                value={screeningId}
+                onChange={event => changeScreening(event.target.value)}
+              >
+                {screenings.map(screening => (
+                  <option key={screening.id} value={screening.id}>
+                    {screening.name} — {screening.job_title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="flex gap-3">
             <input
               className="input flex-1"

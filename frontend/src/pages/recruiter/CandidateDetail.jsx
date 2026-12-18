@@ -4,7 +4,7 @@ import {
   ArrowLeft, GitBranch, TrendingUp, Target,
   CheckCircle, XCircle, ArrowUpRight, MinusCircle,
 } from 'lucide-react'
-import { analysisApi, resumeApi, jobApi } from '../../api'
+import { analysisApi, resumeApi, jobApi, recruiterApi } from '../../api'
 import ScoreRing from '../../components/ui/ScoreRing'
 import { scoreColor, capitalize } from '../../utils/helpers'
 
@@ -13,15 +13,27 @@ export default function CandidateDetail() {
   const [analysis, setAnalysis] = useState(null)
   const [resume, setResume] = useState(null)
   const [job, setJob] = useState(null)
+  const [screening, setScreening] = useState(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     analysisApi.get(analysisId)
       .then(({ data }) => {
         setAnalysis(data)
-        return Promise.all([resumeApi.get(data.resume_id), jobApi.get(data.job_id)])
+        const screeningRequest = data.screening_id
+          ? recruiterApi.screening(data.screening_id)
+          : Promise.resolve({ data: null })
+        return Promise.all([
+          resumeApi.get(data.resume_id),
+          jobApi.get(data.job_id),
+          screeningRequest,
+        ])
       })
-      .then(([r, j]) => { setResume(r.data); setJob(j.data) })
+      .then(([r, j, s]) => {
+        setResume(r.data)
+        setJob(j.data)
+        setScreening(s.data?.screening || null)
+      })
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [analysisId])
@@ -69,9 +81,11 @@ export default function CandidateDetail() {
           <ArrowLeft size={16} />
         </Link>
         <div className="flex-1">
-          <h1 className="page-title">{resume?.candidate_name || 'Candidate'}</h1>
+          <h1 className="page-title">
+            {resume?.candidate_name || 'Candidate'} for {screening?.job_title || job?.title || 'Job'}
+          </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            {resume?.email} · {job?.title}
+            {resume?.email}
           </p>
         </div>
         <div className="flex gap-2">

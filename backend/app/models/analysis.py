@@ -13,6 +13,7 @@ class Analysis(db.Model):
     resume_id = db.Column(db.Integer, db.ForeignKey("resumes.id"), nullable=False)
     job_id = db.Column(db.Integer, db.ForeignKey("jobs.id"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    screening_id = db.Column(db.Integer, db.ForeignKey("screenings.id"))
 
     # ── Composite score ──────────────────────────────────────────────────
     overall_score = db.Column(db.Float)          # 0..100
@@ -61,6 +62,7 @@ class Analysis(db.Model):
                                  cascade="all, delete-orphan")
     simulations = db.relationship("SimulationResult", backref="analysis", lazy="dynamic",
                                   cascade="all, delete-orphan")
+    screening = db.relationship("Screening", back_populates="analyses")
 
     def to_dict(self, full=True):
         import json
@@ -68,6 +70,7 @@ class Analysis(db.Model):
             "id": self.id,
             "resume_id": self.resume_id,
             "job_id": self.job_id,
+            "screening_id": self.screening_id,
             "status": self.status,
             "overall_score": self.overall_score,
             "match_label": self.match_label,

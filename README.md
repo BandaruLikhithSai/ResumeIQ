@@ -27,6 +27,15 @@ python run.py
 
 Backend runs on **http://localhost:5000**
 
+At startup, the backend creates the screening schema and moves existing recruiter analyses into one **Legacy screening** per recruiter.
+
+### Run Backend Tests
+
+```bash
+cd backend
+python -m unittest discover -s tests -v
+```
+
 ### 2. Seed Demo Data
 
 ```bash

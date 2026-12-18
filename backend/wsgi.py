@@ -24,6 +24,7 @@ logging.basicConfig(
 log = logging.getLogger("wsgi")
 
 from app import create_app, db
+from app.schema import upgrade_screening_schema
 
 app = create_app()
 
@@ -58,5 +59,6 @@ with app.app_context():
         log.info("Database: %s", db_url.split("://")[0])
 
     db.create_all()
+    upgrade_screening_schema()
     log.info("DB tables verified.")
     _auto_seed()

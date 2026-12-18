@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Users, BarChart3, TrendingUp, AlertCircle,
   ArrowRight, Plus, Upload
@@ -8,17 +8,61 @@ import { recruiterApi } from '../../api'
 import useAuthStore from '../../store/authStore'
 import ScoreRing from '../../components/ui/ScoreRing'
 import { scoreColor, formatDate } from '../../utils/helpers'
+import toast from 'react-hot-toast'
 
 export default function RecruiterDashboard() {
   const { user } = useAuthStore()
+  const [params, setParams] = useSearchParams()
+  const [screenings, setScreenings] = useState([])
+  const [screeningId, setScreeningId] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    recruiterApi.candidates()
-      .then(({ data }) => setData(data))
-      .catch(() => {})
+  const loadCandidates = (id) => {
+    if (!id) {
+      setData(null)
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    recruiterApi.candidates({ screening_id: id })
+      .then(({ data: result }) => setData(result))
+      .catch(err => toast.error(err.response?.data?.error || 'Failed to load candidates'))
       .finally(() => setLoading(false))
+  }
+
+  const chooseScreening = (id) => {
+    const nextId = String(id || '')
+    setScreeningId(nextId)
+    const nextParams = new URLSearchParams(params)
+    if (nextId) nextParams.set('screening_id', nextId)
+    else nextParams.delete('screening_id')
+    setParams(nextParams, { replace: true })
+    loadCandidates(nextId)
+  }
+
+  useEffect(() => {
+    recruiterApi.screenings()
+      .then(({ data: saved }) => {
+        setScreenings(saved)
+        const requested = params.get('screening_id')
+        const initial = saved.find(s => String(s.id) === requested) || saved[0]
+        if (initial) {
+          setScreeningId(String(initial.id))
+          if (requested !== String(initial.id)) {
+            const nextParams = new URLSearchParams(params)
+            nextParams.set('screening_id', initial.id)
+            setParams(nextParams, { replace: true })
+          }
+          loadCandidates(String(initial.id))
+        } else {
+          setLoading(false)
+        }
+      })
+      .catch(err => {
+        toast.error(err.response?.data?.error || 'Failed to load screenings')
+        setLoading(false)
+      })
   }, [])
 
   if (loading) return (
@@ -29,6 +73,7 @@ export default function RecruiterDashboard() {
 
   const summary = data?.summary || {}
   const candidates = (data?.candidates || []).slice(0, 5)
+  const activeScreening = screenings.find(s => String(s.id) === screeningId)
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -43,6 +88,31 @@ export default function RecruiterDashboard() {
           <Upload size={16} /> Upload Resumes
         </Link>
       </div>
+
+      {screenings.length > 0 && (
+        <div className="card p-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="dashboard-screening" className="text-sm font-medium text-[var(--text-secondary)]">
+            Open screening
+          </label>
+          <select
+            id="dashboard-screening"
+            className="input py-1.5 text-sm max-w-md"
+            value={screeningId}
+            onChange={event => chooseScreening(event.target.value)}
+          >
+            {screenings.map(screening => (
+              <option key={screening.id} value={screening.id}>
+                {screening.name} — {screening.job_title}
+              </option>
+            ))}
+          </select>
+          {activeScreening && (
+            <span className="text-xs text-[var(--text-muted)]">
+              {activeScreening.count} candidates · {formatDate(activeScreening.created_at)}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -67,7 +137,7 @@ export default function RecruiterDashboard() {
         <div className="card-header flex items-center justify-between">
           <h2 className="section-title">Top Candidates</h2>
           <Link
-            to="/recruiter/candidates"
+            to={`/recruiter/candidates?screening_id=${screeningId}`}
             className="text-sm text-[var(--accent)] hover:underline flex items-center gap-1"
           >
             View all <ArrowRight size={14} />
@@ -107,7 +177,7 @@ export default function RecruiterDashboard() {
                   <div className="text-xs text-[var(--text-muted)]">{c.match_label}</div>
                 </div>
                 <Link
-                  to={`/recruiter/candidates/${c.analysis_id}`}
+                  to={`/recruiter/candidates/${c.analysis_id}?screening_id=${screeningId}`}
                   className="btn-secondary text-xs py-1.5 px-3 shrink-0"
                 >
                   View
